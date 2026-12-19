@@ -37,3 +37,17 @@ To inspect the types that future organs can inherit, call
 `attribute_type(plant, :kind)`. For example, if a leaf declares an `Int`
 and a flower declares a `Symbol` for `kind`, the result is
 `Union{Int,Symbol}` even before the first leaf or flower has grown.
+
+## Copying one plant from a scene
+
+Use [`copy_subtree`](@ref) to work on one branch independently. This also works
+when the plant shares a columnar attribute store with neighbouring plants.
+
+```julia
+scene = Node(NodeMTG(:/, :Scene, 1, 0))
+plant = Node(scene, NodeMTG(:/, :Plant, 1, 1))
+Node(plant, NodeMTG(:/, :Leaf, 1, 2), (area=3.0,))
+snapshot = copy_subtree(plant)
+only(children(snapshot))[:area] = 4.0
+@assert only(children(plant))[:area] == 3.0
+```
