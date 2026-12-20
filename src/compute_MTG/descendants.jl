@@ -15,8 +15,7 @@
         error("Unknown traversal result storage mode: $result_storage")
     end
     Base.depwarn(
-        "Keyword argument `type` in `$fname` is deprecated and will be removed in " *
-        "MultiScaleTreeGraph 0.17. " *
+        "Keyword argument `type` in `$fname` is deprecated. " *
         replacement *
         " Use `ignore_nothing=true` when you want `nothing` values filtered out.",
         fname,
@@ -793,7 +792,7 @@ is filtered out (`false`).
 grand-children: `recursivity_level = 2`. If `Inf` (the default) or a negative value is provided, there is no 
 recursion limitation.
 - `ignore_nothing = false`: filter-out the nodes with `nothing` values for the given `key`
-- `type::Union{Union,DataType}`: Deprecated and scheduled for removal in 0.17. Omit it
+- `type::Union{Union,DataType}`: Deprecated. Omit it
   for allocating calls; single-key calls infer from the columnar attribute store and
   multi-key calls retain a heterogeneous representation. For
   `descendants!(out, node, key)`, choose the element type of `out`. The cache-producing

@@ -1,26 +1,27 @@
 # Compatibility and deprecations
 
-MultiScaleTreeGraph converts historical MTG files into the current in-memory model, but
-maintained package code, examples, and tutorials should use the current Julia API. A
-deprecated Julia entry point is a migration aid, not a second permanent API.
+Historical MTG files can be read directly into the current in-memory model.
+Use the replacement calls below when migrating older Julia code.
 
-## Scheduled removals
+## Copying a node inside a tree
 
-The following deprecated entry points are retained through the 0.16 release series and are
-scheduled for removal in MultiScaleTreeGraph 0.17:
+In 0.16.x, `deepcopy(node)` could reach the parent and copy an entire scene.
+In 0.17, a direct copy starts a new tree at the supplied node. To keep access to
+ancestors and siblings, copy `whole, selected = deepcopy((get_root(node), node))`.
+Deep-copying a model or a collection continues to preserve relationships between
+the objects it contains. The non-mutating `select` and `transform` functions
+also retain the ancestor context for callbacks.
 
-| Deprecated entry point | Historical role | Category | Current replacement | Retained evidence and warning | Exit |
-|:--|:--|:--|:--|:--|:--|
-| `Node(name, id, ...)` constructors | Public API from when a separate string name identified each node | Public API deprecation | `Node(id, ...)`; a node's MTG symbol carries its identity | `test/test-compatibility.jl`; Julia deprecation warning | Remove in 0.17 |
-| `insert_node!(node, template, maxid)` | Public predecessor of the explicit insertion operations | Public API deprecation | Normally `insert_parent!(node, template)`. To preserve a caller-managed ID counter, use `insert_parent!(node, template, _ -> typeof(node_attributes(node))(), maxid)` | `test/test-compatibility.jl`; Julia deprecation warning | Remove in 0.17 |
-| `type=` in attribute-value overloads of `descendants`, `descendants!`, `ancestors`, and `ancestors!` | Caller-selected result storage before attribute result types were inferred | Public API deprecation | Omit `type=`. Single-key non-mutating calls infer when possible; use an explicit typed buffer when an exact element type is required. Use `ignore_nothing=true` to filter absent values | `test/test-compatibility.jl`; Julia deprecation warning | Remove in 0.17 |
+## Deprecated calls retained in 0.17
 
-An inventory of MultiScaleTreeGraph and its maintained ecosystem packages found no package,
-tutorial, or documentation caller of the named constructors or `insert_node!`. The only
-maintained uses of `type=` on `descendants` or `ancestors` are the explicit compatibility
-checks. Ordinary tests use the current inferred-result API; `traverse(...; type=...)` remains
-a separate supported keyword. A deprecated call found in maintained downstream code should
-be migrated, not used to justify extending this window.
+These calls still work in the 0.17 series and may emit a deprecation warning.
+No removal date has been set.
+
+| Deprecated call | Recommended replacement |
+|:--|:--|
+| `Node(name, id, ...)` | Use `Node(id, ...)`. The MTG symbol identifies the node class. |
+| `insert_node!(node, template, maxid)` | Use `insert_parent!(node, template)` or the explicit counter form below. |
+| `type=` when collecting attribute values with `descendants`, `descendants!`, `ancestors`, or `ancestors!` | Omit `type=` or pass a typed output buffer. Use `ignore_nothing=true` to skip absent values. |
 
 ### Migration details
 
@@ -31,9 +32,8 @@ be migrated, not used to justify extending this window.
   and keep the ID, MTG metadata, parent (when present), and attributes. Code using the
   low-level form should use the current constructor shape and pass an actual children vector
   instead of the historical `nothing` placeholder.
-- `insert_node!` historically inserted a parent. Replace it with `insert_parent!`; retain the
-  explicit attribute factory and `maxid` argument only when the caller really owns that ID
-  counter.
+- `insert_node!` historically inserted a parent. If you manage the ID counter yourself,
+  use `insert_parent!(node, template, _ -> typeof(node_attributes(node))(), maxid)`.
 - For single-key `descendants` and `ancestors` calls, remove `type=`. Columnar attributes
   provide an inferred result type; without enough type information, a result may use a
   broader element type. Multi-key calls retain their heterogeneous result representation.
@@ -43,8 +43,7 @@ be migrated, not used to justify extending this window.
   `descendants!(node, key)` form can also drop `type=`; callers that require a typed result
   should use the explicit-buffer form.
 
-This removal does not apply to `traverse(...; type=...)`, where `type` remains part of the
-current public API.
+The `type=` keyword remains supported on `traverse`.
 
 !!! compat "Base function exports"
     MultiScaleTreeGraph defines methods of Base functions such as `show`, `length`,

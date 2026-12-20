@@ -103,7 +103,7 @@ function select(
     filter_fun=nothing,
     ignore_nothing=false
 )
-    new_mtg = deepcopy(mtg)
+    new_mtg = _copy_with_ancestors(mtg)
 
     select!(
         new_mtg,

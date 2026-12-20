@@ -37,3 +37,27 @@ To inspect the types that future organs can inherit, call
 `attribute_type(plant, :kind)`. For example, if a leaf declares an `Int`
 and a flower declares a `Symbol` for `kind`, the result is
 `Union{Int,Symbol}` even before the first leaf or flower has grown.
+
+## Copying one plant from a scene
+
+Use `deepcopy(plant)` to take an independent snapshot of a plant and its
+descendants. Its parent and the other plants stay in the original scene.
+
+```julia
+scene = Node(NodeMTG(:/, :Scene, 1, 0))
+plant = Node(scene, NodeMTG(:/, :Plant, 1, 1))
+Node(plant, NodeMTG(:/, :Leaf, 1, 2), (area=3.0,))
+
+snapshot = deepcopy(plant)
+@assert parent(snapshot) === nothing
+only(children(snapshot))[:area] = 4.0
+@assert only(children(plant))[:area] == 3.0
+```
+
+If you need to move upward from the copied plant, copy both the scene and
+the plant in a single call. Julia keeps their relationship intact.
+
+```julia
+new_scene, new_plant = deepcopy((scene, plant))
+@assert parent(new_plant) === new_scene
+```

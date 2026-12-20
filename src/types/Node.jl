@@ -94,7 +94,7 @@ function Node(
     Node{N,A}(id, parent, children, MTG, attributes, traversal_cache)
 end
 
-# Deprecated named-node constructors are retained through 0.16.x and removed in 0.17.
+# Deprecated named-node constructors remain available in 0.17.
 @deprecate Node(name::String, id::Int, parent::Union{Nothing,Node{N,A}}, children::Nothing, MTG::N, attributes::A, traversal_cache::Dict{String,Vector{Node{N,A}}}) where {N<:AbstractNodeMTG,A} Node(id, parent, Node{N,A}[], MTG, attributes, traversal_cache)
 @deprecate Node(name::String, id::Int, MTG::M, attributes::T) where {M<:AbstractNodeMTG,T<:MutableNamedTuple} Node(id, MTG, attributes)
 @deprecate Node(name::String, id::Int, MTG::M, attributes::T) where {M<:AbstractNodeMTG,T<:NamedTuple} Node(id, MTG, attributes)
@@ -205,13 +205,14 @@ end
 
 Shallow copying an MTG node is unsupported because sharing its parent, children, and
 columnar attribute store would violate tree identity and mutation invariants. Use
-`deepcopy(get_root(node))` for an independent tree, or [`attributes`](@ref) to copy only
-one node's attribute values.
+`deepcopy(node)` for a detached branch, `deepcopy(get_root(node))` for the whole tree,
+or [`attributes`](@ref) to copy only one node's attribute values.
 """
 function Base.copy(::Node)
     throw(ArgumentError(
         "copy(::Node) is unsupported because a shallow node copy would alias topology " *
-        "and columnar storage; use deepcopy(get_root(node)) for an independent tree or " *
+        "and columnar storage. Use deepcopy(node) for a detached branch, " *
+        "deepcopy(get_root(node)) for the whole tree, or " *
         "attributes(node; format=:dict) for an attribute snapshot",
     ))
 end
