@@ -4,6 +4,15 @@ MultiScaleTreeGraph converts historical MTG files into the current in-memory mod
 maintained package code, examples, and tutorials should use the current Julia API. A
 deprecated Julia entry point is a migration aid, not a second permanent API.
 
+## Copying a node inside a tree
+
+In 0.16.1, `deepcopy(node)` could reach the parent and copy an entire scene.
+A direct copy now starts a new tree at the supplied node. To keep access to
+ancestors and siblings, copy `whole, selected = deepcopy((get_root(node), node))`.
+Deep-copying a model or a collection continues to preserve relationships between
+the objects it contains. The non-mutating `select` and `transform` functions
+also retain the ancestor context for callbacks.
+
 ## Scheduled removals
 
 The following deprecated entry points are retained through the 0.16 release series and are

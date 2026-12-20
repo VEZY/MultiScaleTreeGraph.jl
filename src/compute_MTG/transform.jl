@@ -243,7 +243,7 @@ function transform(
     ignore_nothing=false
 )
 
-    new_mtg = deepcopy(mtg)
+    new_mtg = _copy_with_ancestors(mtg)
 
     transform!(
         new_mtg,

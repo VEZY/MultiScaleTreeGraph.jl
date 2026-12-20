@@ -16,7 +16,7 @@ Base.deepcopy_internal(::OutsideBranch, ::IdDict) = error("copied an unrelated b
         delete!(node_attributes(left), :temperature)
         cache_nodes!(plant; symbol=:Leaf)
 
-        branch = copy_subtree(plant)
+        branch = deepcopy(plant)
         a, b = children(branch)
         @test MultiScaleTreeGraph.isroot(branch)
         @test get_root(left) === scene
@@ -48,7 +48,7 @@ Base.deepcopy_internal(::OutsideBranch, ::IdDict) = error("copied an unrelated b
             index!(branch, 42)
             @test index(plant) == 2
         end
-        single = copy_subtree(right)
+        single = deepcopy(right)
         @test MultiScaleTreeGraph.isroot(single) && MultiScaleTreeGraph.isleaf(single)
         @test node_id(single) == 19
     end
@@ -59,7 +59,7 @@ end
     plant = Node(2, scene, NodeMTG(:/, :Plant, 1, 1), (height=1.5,))
     # A scene builder may relabel nodes before merging their columnar stores.
     setfield!(plant, :id, 17)
-    branch = copy_subtree(plant)
+    branch = deepcopy(plant)
     @test node_id(branch) == 17
     @test branch[:height] == 1.5
 end
@@ -72,17 +72,61 @@ end
 
         # A new symbol has no rows in the physical attribute store.
         symbol!(leaf, :Blade)
-        blade = copy_subtree(leaf)
+        blade = deepcopy(leaf)
         @test symbol(blade) === :Blade
         @test blade[:area] == 2.0
 
         # Swapping two symbols keeps the row counts equal but must not swap data.
         symbol!(leaf, :Stem)
         symbol!(stem, :Leaf)
-        a, b = children(copy_subtree(root))
+        a, b = children(deepcopy(root))
         @test (symbol(a), a[:area]) == (:Stem, 2.0)
         @test (symbol(b), b[:area]) == (:Leaf, 7.0)
         a[:area] = 4.0
         @test leaf[:area] == 2.0
+    end
+end
+
+@testset "Direct copies detach, composite copies keep the original relationships" begin
+    for M in (NodeMTG, MutableNodeMTG)
+        scene = Node(M(:/, :Scene, 1, 0), (light=500.0,))
+        plant = Node(scene, M(:/, :Plant, 1, 1))
+        leaf = Node(plant, M(:/, :Leaf, 1, 2), (area=3.0,))
+        plant[:organs] = children(plant)
+        plant[:self] = plant
+        plant[:leaf_attrs] = node_attributes(leaf)
+        descendants_strategy!(scene, :pointer)
+
+        detached = deepcopy(plant)
+        @test parent(detached) === nothing
+        @test parent(plant) === scene
+        @test detached[:self] === detached
+        @test detached[:organs] === children(detached)
+        @test detached[:leaf_attrs] === node_attributes(only(children(detached)))
+        @test descendants_strategy(detached) === :pointer
+        @test only(children(deepcopy(get_root(leaf))))[:self] !== plant
+
+        a, whole, b = deepcopy((leaf, scene, leaf))
+        @test a === b === only(children(only(children(whole))))
+        @test get_root(a) === whole
+        @test whole !== scene
+        whole2, other = deepcopy((scene, leaf))
+        @test get_root(other) === whole2
+        @test other === only(children(only(children(whole2))))
+        other[:area] = 9.0
+        @test leaf[:area] == 3.0
+    end
+end
+
+@testset "Non-mutating operations can read parents outside their selection" begin
+    tree = Node(NodeMTG(:/, :Plant, 1, 1), (light=500.0,))
+    leaf = Node(tree, NodeMTG(:/, :Leaf, 1, 2))
+    for op in (MultiScaleTreeGraph.transform, MultiScaleTreeGraph.select)
+        copied = op(leaf, (node -> parent(node)[:light]) => :incident)
+        @test copied[:incident] == 500.0
+        @test parent(copied) !== tree
+        @test only(children(parent(copied))) === copied
+        @test !haskey(leaf, :incident)
+        @test tree[:light] == 500.0
     end
 end

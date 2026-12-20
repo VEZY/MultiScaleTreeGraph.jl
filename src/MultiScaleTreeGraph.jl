@@ -36,7 +36,7 @@ include("compute_MTG/mutation.jl")
 include("compute_MTG/append_attributes.jl")
 include("compute_MTG/traverse.jl")
 include("compute_MTG/columnarize.jl")
-include("compute_MTG/copy_subtree.jl")
+include("compute_MTG/deepcopy.jl")
 include("compute_MTG/transform.jl")
 include("compute_MTG/select.jl")
 include("compute_MTG/delete_nodes.jl")
@@ -92,7 +92,7 @@ export Column, SymbolBucket, MTGAttributeStore, NodeAttrRef
 export attribute, attribute!, attributes, attribute_names, attribute_type
 export add_column!, drop_column!, rename_column!
 export descendants_strategy, descendants_strategy!
-export columnarize!, copy_subtree
+export columnarize!
 export to_table
 export list_nodes
 export get_classes

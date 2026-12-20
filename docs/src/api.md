@@ -40,14 +40,24 @@ and a flower declares a `Symbol` for `kind`, the result is
 
 ## Copying one plant from a scene
 
-Use [`copy_subtree`](@ref) to work on one branch independently. This also works
-when the plant shares a columnar attribute store with neighbouring plants.
+Use `deepcopy(plant)` to take an independent snapshot of a plant and its
+descendants. Its parent and the other plants stay in the original scene.
 
 ```julia
 scene = Node(NodeMTG(:/, :Scene, 1, 0))
 plant = Node(scene, NodeMTG(:/, :Plant, 1, 1))
 Node(plant, NodeMTG(:/, :Leaf, 1, 2), (area=3.0,))
-snapshot = copy_subtree(plant)
+
+snapshot = deepcopy(plant)
+@assert parent(snapshot) === nothing
 only(children(snapshot))[:area] = 4.0
 @assert only(children(plant))[:area] == 3.0
+```
+
+If you need to move upward from the copied plant, copy both the scene and
+the plant in a single call. Julia keeps their relationship intact.
+
+```julia
+new_scene, new_plant = deepcopy((scene, plant))
+@assert parent(new_plant) === new_scene
 ```

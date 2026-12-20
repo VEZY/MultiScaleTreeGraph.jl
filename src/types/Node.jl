@@ -205,13 +205,14 @@ end
 
 Shallow copying an MTG node is unsupported because sharing its parent, children, and
 columnar attribute store would violate tree identity and mutation invariants. Use
-[`copy_subtree`](@ref) for an independent branch, `deepcopy(get_root(node))` for the whole tree, or [`attributes`](@ref) to copy only
-one node's attribute values.
+`deepcopy(node)` for a detached branch, `deepcopy(get_root(node))` for the whole tree,
+or [`attributes`](@ref) to copy only one node's attribute values.
 """
 function Base.copy(::Node)
     throw(ArgumentError(
         "copy(::Node) is unsupported because a shallow node copy would alias topology " *
-        "and columnar storage; use deepcopy(get_root(node)) for an independent tree or " *
+        "and columnar storage. Use deepcopy(node) for a detached branch, " *
+        "deepcopy(get_root(node)) for the whole tree, or " *
         "attributes(node; format=:dict) for an attribute snapshot",
     ))
 end

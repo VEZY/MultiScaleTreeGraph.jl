@@ -22,7 +22,7 @@ end
 
 @testset "columnar backend" begin
     include("test-columnar.jl")
-    include("test-copy-subtree.jl")
+    include("test-deepcopy.jl")
     include("test-columnar-iteration-mutation.jl")
     include("test-columnar-reads.jl")
     include("test-columnar-updates.jl")
