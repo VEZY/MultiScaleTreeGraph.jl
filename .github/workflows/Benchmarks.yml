@@ -1,26 +1,75 @@
 name: Benchmarks
 on:
-  pull_request_target:
+  pull_request:
     branches: [master]
   workflow_dispatch:
+
 permissions:
-  pull-requests: write
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   bench:
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }} - ${{ github.event_name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - "1"
-        os:
-          - ubuntu-latest
-        arch:
-          - x64
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      JULIA_NUM_THREADS: "1"
+      JULIA_PKG_PRECOMPILE_AUTO: "0"
+      JULIA_PKG_USE_CLI_GIT: "true"
     steps:
-      - uses: MilesCranmer/AirspeedVelocity.jl@action-v1
+      - uses: actions/checkout@v7
         with:
-          julia-version: ${{ matrix.version }}
-          bench-on: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
+          # The PR merge commit has the exact base and head as its two parents.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select the revisions and the head benchmark script
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A manual run compares the selected commit with its first parent.
+          base="${BASE_SHA:-$(git rev-parse HEAD^1)}"
+          # Local branches keep both commits reachable in Pkg's local clone.
+          git branch benchmark-base "$base"
+          git switch -c benchmark-head "$HEAD_SHA"
+          echo "REVISIONS=$base,$HEAD_SHA" >> "$GITHUB_ENV"
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+
+      - name: Install AirspeedVelocity
+        run: |
+          julia --startup-file=no -e 'using Pkg; Pkg.add(PackageSpec(name="AirspeedVelocity", version=v"0.6.6")); Pkg.build("AirspeedVelocity")'
+          echo "$HOME/.julia/bin" >> "$GITHUB_PATH"
+
+      - name: Benchmark the same workloads on both revisions
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          benchpkg --path="$GITHUB_WORKSPACE" --rev="$REVISIONS" \
+            --script=benchmark/ci.jl --nsamples-load-time=3 \
+            --output-dir="$RUNNER_TEMP/results" --dont-print
+          {
+            echo "## MultiScaleTreeGraph benchmarks"
+            echo "Base / head ratios for \`${REVISIONS%,*}\` and \`${REVISIONS#*,}\`."
+            echo
+            benchpkgtable MultiScaleTreeGraph --rev="$REVISIONS" \
+              --input-dir="$RUNNER_TEMP/results" --mode=time,memory --ratio
+          } | tee "$RUNNER_TEMP/results/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the measurements and comparison
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmarks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/results/*.json
+            ${{ runner.temp }}/results/summary.md
+          if-no-files-found: error
+          retention-days: 7
