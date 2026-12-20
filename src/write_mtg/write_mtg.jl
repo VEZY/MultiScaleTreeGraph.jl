@@ -1,6 +1,6 @@
 """
-    write_mtg(file, mtg; kwargs...)
-    write_mtg(file, mtg, classes, description, features)
+    write_mtg(file, mtg; dialect=:native, kwargs...)
+    write_mtg(file, mtg, classes, description, features; dialect=:native, feature_overrides=nothing)
 
 Write an mtg file to disk.
 
@@ -11,8 +11,13 @@ Write an mtg file to disk.
 - `classes`: the classes section
 - `description`: the description section
 - `features`: the features section
+- `dialect` selects native output (the default) or `:openalea`. The latter
+  keeps the scene in the class declarations and emits only its plants in the
+  topology. It encodes booleans as integers and rejects scene data that would
+  be lost. See [Exporting to OpenAlea](@ref).
 - `feature_overrides`: optional mapping from declared feature names (`Symbol`) to
-  vectors aligned with MTG preorder; only serialized values are replaced
+  vectors aligned with MTG preorder, including a `nothing` entry for an omitted
+  scene. Overrides affect only the serialized values.
 
 # Note
 
@@ -28,7 +33,7 @@ mtg = read_mtg(file)
 write_mtg("test.mtg",mtg)
 ```
 """
-function write_mtg(file, mtg; kwargs...)
+function write_mtg(file, mtg; dialect=:native, kwargs...)
     kwargs = (; kwargs...)
 
     classes = haskey(kwargs, :classes) ? kwargs.classes : get_classes(mtg)
@@ -37,18 +42,10 @@ function write_mtg(file, mtg; kwargs...)
     feature_overrides = haskey(kwargs, :feature_overrides) ?
                         kwargs.feature_overrides : nothing
 
-    if feature_overrides === nothing
-        write_mtg(file, mtg, classes, description, features)
-    else
-        write_mtg(
-            file,
-            mtg,
-            classes,
-            description,
-            features;
-            feature_overrides=feature_overrides,
-        )
-    end
+    write_mtg(
+        file, mtg, classes, description, features;
+        dialect=dialect, feature_overrides=feature_overrides,
+    )
 end
 
 function write_mtg(
@@ -57,7 +54,27 @@ function write_mtg(
     classes,
     description,
     features;
+    dialect=:native,
     feature_overrides=nothing,
+)
+    if dialect === :openalea
+        if description !== nothing &&
+           !all(k -> hasproperty(description, k), (:LEFT, :RIGHT, :RELTYPE, :MAX))
+            throw(ArgumentError("OpenAlea requires LEFT, RIGHT, RELTYPE and MAX in DESCRIPTION."))
+        end
+        layout, output_classes, output_features, overrides =
+            _openalea_projection(mtg, classes, features, feature_overrides)
+        return _write_mtg_file(
+            file, mtg, output_classes, description, output_features, overrides, layout,
+        )
+    elseif dialect !== :native
+        throw(ArgumentError("Unknown MTG dialect $(repr(dialect)). Use :native or :openalea."))
+    end
+    return _write_mtg_file(file, mtg, classes, description, features, feature_overrides, nothing)
+end
+
+function _write_mtg_file(
+    file, mtg, classes, description, features, feature_overrides, projected_layout,
 )
     @info "Writing mtg to $file"
     open(file, "w") do io
@@ -104,7 +121,7 @@ function write_mtg(
         # MTG section:
         writedlm(io, [""])
         writedlm(io, ["MTG:"])
-        layout = _mtg_write_layout(mtg)
+        layout = projected_layout === nothing ? _mtg_write_layout(mtg) : projected_layout
         feature_columns = _mtg_write_feature_columns(mtg, features)
         prepared_overrides = _mtg_write_feature_overrides(
             layout,
@@ -121,7 +138,7 @@ function write_mtg(
                                  prepared_overrides,
                              )
             entity_feature, output_features, mtg_colnames =
-                _mtg_write_projection(layout, feature_columns)
+                _mtg_write_projection(layout, feature_columns, projected_layout !== nothing)
             writedlm(io, reshape(mtg_colnames, (1, :)), quotes=false)
             _write_mtg_rows(
                 io, layout, feature_values, entity_feature, output_features
@@ -140,7 +157,7 @@ function write_mtg(
                               prepared_overrides,
                           )
             entity_feature, output_features, mtg_colnames =
-                _mtg_write_projection(layout, feature_columns)
+                _mtg_write_projection(layout, feature_columns, projected_layout !== nothing)
             writedlm(io, reshape(mtg_colnames, (1, :)), quotes=false)
             if prepared_overrides === nothing
                 _write_mtg_columnar_rows(
@@ -263,7 +280,7 @@ function _mtg_validate_column_rows(column::Column{T}, rows::Vector{Int}) where {
     return true
 end
 
-function _mtg_write_layout(mtg)
+function _mtg_write_layout(mtg, implicit_scene=false)
     nodes = Vector{typeof(mtg)}()
     leads = Int[]
     parent_refs = BitVector()
@@ -288,11 +305,12 @@ function _mtg_write_layout(mtg)
 
         child_nodes = children(node)
         n_children = length(child_nodes)
+        plant_roots = implicit_scene && node === mtg
         @inbounds for i in n_children:-1:1
-            changes_column = n_children > 1 && i != n_children
+            changes_column = !plant_roots && n_children > 1 && i != n_children
             push!(stack_nodes, child_nodes[i])
             push!(stack_leads, changes_column ? node_lead + 1 : node_lead)
-            push!(stack_refs, !changes_column)
+            push!(stack_refs, !plant_roots && !changes_column)
         end
     end
 
@@ -545,14 +563,18 @@ function _mtg_write_feature_values(
 end
 
 function _mtg_write_projection(
-    layout::_MTGWriteLayout, features::_MTGWriteFeatureColumns
+    layout::_MTGWriteLayout, features::_MTGWriteFeatureColumns, openalea=false,
 )
     # `paste_node_mtg` has always used `mtg_print` as its internal topology key.
     # A feature with that name therefore replaces the entity-code values instead
     # of adding a column; retain that unusual but observable behavior.
     entity_feature = findfirst(==("mtg_print"), features.names)
     output_features = Int[]
-    mtg_colnames = String[string("ENTITY-CODE", repeat("\t", layout.max_tabs))]
+    # OpenAlea locates the first feature by substring in the whole header.
+    # Its alternate header avoids collisions with names such as E or N.
+    header = openalea && !isempty(features.names) &&
+             occursin(first(features.names), "ENTITY-CODE") ? "TOPO" : "ENTITY-CODE"
+    mtg_colnames = String[string(header, repeat("\t", layout.max_tabs))]
     @inbounds for j in eachindex(features.names)
         j == entity_feature && continue
         push!(output_features, j)
