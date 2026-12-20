@@ -772,3 +772,111 @@ end
         @test endswith(read(path, String), "MTG:\n")
     end
 end
+
+@testset "OpenAlea export projects the scene and booleans" begin
+    mktempdir() do dir
+        path = joinpath(dir, "plant.mtg")
+        for M in (NodeMTG, MutableNodeMTG)
+            plant = read_mtg(joinpath(@__DIR__, "files", "simple_plant.mtg"), M)
+            write_mtg(path, plant)
+            native = read(path, String)
+            @test occursin("\n/Scene0\t", native)
+            @test occursin("isAlive\tBOOLEAN", native)
+            write_mtg(path, plant; dialect=:openalea)
+            text = read(path, String)
+            @test occursin("\n\$\t0\tFREE\tFREE\tIMPLICIT\n", text)
+            @test !occursin("/Scene0", text)
+            @test occursin("isAlive\tINT\n", text)
+            lines = split(last(split(text, "MTG:\n")), '\n'; keepempty=false)
+            @test length(lines) == 7
+            @test startswith(lines[2], "/Individual0\t")
+            @test startswith(lines[3], "^/Axis0\t")
+            header = split(first(lines), '\t')
+            alive = findfirst(==("isAlive"), header)
+            death = findfirst(==("dateDeath"), header)
+            @test [split(row, '\t')[alive] for row in lines[2:end]] == ["", "", "", "0", "1", "1"]
+            @test split(lines[5], '\t')[death] == "24/8/2022"
+            write_mtg(path, plant; dialect=:native)
+            @test read(path, String) == native
+        end
+    end
+end
+
+@testset "OpenAlea plant roots share one header and full preorder overrides" begin
+    scene = Node(NodeMTG(:/, :Scene, 0, 0))
+    p = Node(21, scene, NodeMTG(:/, :P, 1, 1), (height=1.0, alive=true))
+    Node(39, p, NodeMTG(:/, :A, 1, 2))
+    Node(40, p, NodeMTG(:/, :A, 2, 2))
+    q = Node(91, scene, NodeMTG(:/, :P, 14, 1), (height=2.0, alive=false))
+    features = DataFrame(NAME=[:height, :alive], TYPE=["REAL", "BOOLEAN"])
+    classes = get_classes(scene)
+    overrides = (
+        height=[nothing, 7.0, nothing, nothing, 8.0],
+        alive=[nothing, false, nothing, nothing, true],
+    )
+    mktempdir() do dir
+        path = joinpath(dir, "trees.mtg")
+        write_mtg(path, scene, classes, nothing, features;
+                  dialect=:openalea, feature_overrides=overrides)
+        text = read(path, String)
+        @test last(split(text, "MTG:\n")) == join([
+            "ENTITY-CODE\t\theight\talive",
+            "/P1\t\t7.0\t0",
+            "\t/A1\t\t",
+            "^/A2\t\t\t",
+            "/P14\t\t8.0\t1",
+            "",
+        ], '\n')
+        @test classes == get_classes(scene)
+        @test features.TYPE == ["REAL", "BOOLEAN"]
+        @test (p[:height], p[:alive], q[:height], q[:alive]) == (1.0, true, 2.0, false)
+        @test overrides.height == [nothing, 7.0, nothing, nothing, 8.0]
+
+        # A scale-one input already excludes the scene from override vectors.
+        write_mtg(path, q; dialect=:openalea, feature_overrides=(height=[9.0],))
+        single = read(path, String)
+        @test occursin("\n\$\t0\tFREE\tFREE\tIMPLICIT\n", single)
+        @test occursin("\n/P14\t", single) && occursin("9.0", single)
+        @test !occursin("/Scene", single)
+        write_mtg(path, Node(NodeMTG(:/, :P, 1, 1)); dialect=:openalea)
+        @test endswith(read(path, String), "ENTITY-CODE\n/P1\n")
+        write_mtg(path, Node(NodeMTG(:/, :P, 1, 1), (E=10,)); dialect=:openalea)
+        @test endswith(read(path, String), "TOPO\tE\n/P1\t10\n")
+    end
+end
+
+@testset "OpenAlea rejects unrepresentable input before opening the file" begin
+    scene = Node(NodeMTG(:/, :Scene, 0, 0))
+    Node(scene, NodeMTG(:/, :P, 1, 1), (alive=true,))
+    empty_scene = Node(NodeMTG(:/, :Scene, 0, 0))
+    invalid_link = Node(NodeMTG(:/, :Scene, 0, 0))
+    Node(invalid_link, NodeMTG(:+, :P, 1, 1))
+    invalid_scale = Node(NodeMTG(:/, :P, 1, 1))
+    Node(invalid_scale, NodeMTG(:+, :A, 1, 2))
+    mktempdir() do dir
+        path = joinpath(dir, "keep.mtg")
+        write(path, "keep this file")
+        @test_throws ArgumentError write_mtg(path, scene; dialect=:other)
+        for root in (
+            empty_scene, invalid_link, invalid_scale, Node(NodeMTG(:/, :A, 1, 2)),
+            Node(NodeMTG(:/, :Plant_A, 1, 1)), Node(NodeMTG(:/, :P, 1, 1), (label="reserved",)),
+        )
+            @test_throws ArgumentError write_mtg(path, root; dialect=:openalea)
+        end
+        for overrides in (
+            (alive=[true],), (alive=[true, false],), (alive=[nothing, 3],),
+            (unknown=[nothing, 2],),
+        )
+            @test_throws ArgumentError write_mtg(
+                path, scene; dialect=:openalea, feature_overrides=overrides,
+            )
+        end
+        @test_throws ArgumentError write_mtg(path, scene; dialect=:openalea, description=DataFrame())
+        @test_throws ArgumentError write_mtg(
+            path, Node(NodeMTG(:/, :P, 1, 1), (T=10,)); dialect=:openalea,
+        )
+        scene[:experiment] = "preserve me"
+        @test_throws ArgumentError write_mtg(path, scene; dialect=:openalea)
+        @test read(path, String) == "keep this file"
+    end
+end
