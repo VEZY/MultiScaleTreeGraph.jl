@@ -76,13 +76,13 @@ end
 
 @testset "OpenAlea reader fixtures" begin
     # OpenAlea's counts exclude its implicit scale-zero root here.
-    for (file, counts) in (
-        ("mtg3.mtg", (12,)),
-        ("mtg51.mtg", (1, 4, 13)),
-        ("test6_apricot2.mtg", (1, 10, 20, 65)),
-        ("test8_boutdenoylum2.mtg", (1, 63, 198)),
-        ("test10_agraf.mtg", (1, 484, 2994)),
-        ("test12_wij10.mtg", (1, 93, 93, 316)),
+    for (file, counts, measurements) in (
+        ("mtg3.mtg", (12,), 0),
+        ("mtg51.mtg", (1, 4, 13), 0),
+        ("test6_apricot2.mtg", (1, 10, 20, 65), 297),
+        ("test8_boutdenoylum2.mtg", (1, 63, 198), 3468),
+        ("test10_agraf.mtg", (1, 484, 2994), 10803),
+        ("test12_wij10.mtg", (1, 93, 93, 316), 39),
     )
         @testset "$file" begin
             root = read_mtg(joinpath(@__DIR__, "files", "openalea", file))
@@ -90,7 +90,23 @@ end
             @test length(root) == sum(counts)
             @test [count(==(s), scales) for s in eachindex(counts)] == collect(counts)
 
-            if file == "test10_agraf.mtg"
+            # Count actual values, excluding the format metadata on the root.
+            values_per_node = traverse(root) do node
+                count(k -> !(k in (:symbols, :scales, :description)), keys(node_attributes(node)))
+            end
+            @test sum(values_per_node) == measurements
+
+            if file == "test8_boutdenoylum2.mtg"
+                @test attribute(get_node(root, 2), :Dist) == 28.6
+                @test attribute(get_node(root, 2), :El1) == -52
+                @test attribute(get_node(root, 37), :Lum1) === nothing
+                @test attribute(get_node(root, 38), :Lum1) == 0.142
+            elseif file == "test12_wij10.mtg"
+                @test attribute(get_node(root, 3), :diabase) == 1980
+                @test attribute(get_node(root, 3), :longueur) == 8000
+                @test attribute(get_node(root, 131), :diasom) == 440
+                @test attribute(get_node(root, 135), :nbfruit) == 1
+            elseif file == "test10_agraf.mtg"
                 # Issue #116 starts with P1, U94 and the row ^/E1<<E35.
                 segments = [get_node(root, id) for id in 3:37]
                 @test all(==(:E), symbol.(segments))
@@ -108,6 +124,28 @@ end
             end
         end
     end
+end
+
+@testset "Optional sections distinguish blank lines from missing declarations" begin
+    function read_features(text)
+        line, cursor = [1], ["FEATURES:"]
+        table = MultiScaleTreeGraph.parse_section!(
+            IOBuffer(text), ["NAME", "TYPE"], "FEATURES", line, cursor; allow_empty=true
+        )
+        table, line[1], cursor[1]
+    end
+    table, last_line, cursor = read_features(
+        "# units\nNAME\tTYPE\n\n; comment\nheight\tREAL\n\nwidth\tINT\nMTG:\nTOPO\n"
+    )
+    @test table.NAME == ["height", "width"]
+    @test table.TYPE == ["REAL", "INT"]
+    @test last_line == 9
+    @test cursor == "MTG:"
+    @test read_features("NAME\tTYPE\n\n# empty\nMTG:\nTOPO\n") == (nothing, 5, "MTG:")
+    @test read_features("\nMTG:\n") == (nothing, 3, "MTG:")
+    @test first(read_features("NAME\tTYPE\n\n")) === nothing
+    @test first(read_features("NAME\tTYPE\n\nheight\tREAL")).NAME == ["height"]
+    @test_throws ErrorException read_features("NAME\tTYPE\n\nheight\nMTG:\n")
 end
 
 @testset "mtg with no attributes" begin
@@ -304,4 +342,76 @@ end
     @test isempty(tree_dict)
     @test next_node_id == [1]
     @test last_node_column == [1, 0]
+end
+
+@testset "OpenAlea components with an implicit scene" begin
+    header = """
+    CODE:\tFORM-A
+    CLASSES:
+    SYMBOL\tSCALE\tDECOMPOSITION\tINDEXATION\tDEFINITION
+    \$\t0\tFREE\tFREE\tIMPLICIT
+    P\t1\tFREE\tFREE\tEXPLICIT
+    A\t2\tFREE\tFREE\tEXPLICIT
+    E\t3\tFREE\tFREE\tEXPLICIT
+    FEATURES:
+    NAME\tTYPE
+    value\tINT
+    MTG:
+    TOPO\t\t\tvalue
+    """
+    first_plant = "/P1\t\t\t10\n^/A1\n\t/E1\t\t11\n\t\t+E2\t12\n"
+    second_plant = "/P14/A1\t\t\t20\n\t/E1\t\tNA\n"
+    forest = header * first_plant * "# next plant\n\n" * second_plant
+
+    mktemp() do file, io
+        close(io)
+        for encoding in (NodeMTG, MutableNodeMTG)
+            write(file, forest)
+            scene = read_mtg(file, encoding)
+            @test node_mtg(scene) isa encoding
+            @test (symbol(scene), index(scene), scale(scene)) == (:Scene, 0, 0)
+            @test scene[:symbols] == ["Scene", "P", "A", "E"]
+            @test traverse(scene, node_id) == 1:8
+            @test new_id(scene) == 9
+            @test index.(children(scene)) == [1, 14]
+            left, right = children(scene)
+            @test parent(left) === parent(right) === scene
+            @test left[:value] == 10
+            @test left[1][1][1][:value] == 12
+            @test right[1][:value] == 20
+            @test node_mtg(left[1]) == node_mtg(right[1])
+            @test node_mtg(left[1][1]) == node_mtg(right[1][1])
+            @test left[1][1][:value] == 11
+            @test attribute(right[1][1], :value) === nothing
+        end
+
+        write(file, header * first_plant)
+        plant = read_mtg(file)
+        @test (symbol(plant), node_id(plant), length(plant)) == (:P, 1, 4)
+        @test symbol(plant[1]) == :A
+
+        write(file, header * "/Scene0\t\t\t7\n\t/P1\n\t/P14\n")
+        scene = read_mtg(file)
+        @test (symbol(scene), scene[:value]) == (:Scene, 7)
+        @test index.(children(scene)) == [1, 14]
+    end
+
+    # No column from the preceding plant may supply a missing parent.
+    for (input, message) in (
+        (header * first_plant * "/P2\n\t\t/E1", "Can't find the parent"),
+        (header * first_plant * "/P2\n\t^/E1", "first on its column"),
+        (header * first_plant * "/A2", "scale-one component"),
+        (header * first_plant * "/X2", "not declared"),
+        (replace(header, "IMPLICIT" => "EXPLICIT") * first_plant * "/P2", "implicit"),
+    )
+        err = try
+            MultiScaleTreeGraph.parse_mtg_file(IOBuffer(input), NodeMTG)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test occursin("line [$(count(==('\n'), input) + 1)]", sprint(showerror, err))
+        @test occursin(message, sprint(showerror, err))
+    end
 end

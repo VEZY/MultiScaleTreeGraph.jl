@@ -19,7 +19,7 @@ The buffered IO stream (`f`) should start at the line of the section.
 
 The parsed MTG section
 """
-function parse_mtg!(f, classes, features, line, l, mtg_type)
+function parse_mtg!(f, classes, features, line, l, mtg_type, allows_implicit_scene=false)
     l[1] = next_line!(f, line)
 
     if length(l[1]) == 0
@@ -73,13 +73,33 @@ function parse_mtg!(f, classes, features, line, l, mtg_type)
     tree_dict = Dict{Int,Node}()
     feature_names = isnothing(features) ? nothing : Symbol.(features.NAME)
 
-    # for i in Iterators.drop(eachindex(splitted_MTG), 1)
-    # node_attributes(tree_dict[4])
+    # A single component keeps ID 1. Only a second first-column component
+    # warrants replaying the topology, with ID 1 now reserved for the scene.
+    topology_start = allows_implicit_scene ? position(f) : 0
+    header_line = line[1]
+    added_scene = false
     try
         while !eof(f)
             l[1] = next_line!(f, line; whitespace=false)
             length(l[1]) == 0 && continue # ignore empty line
-            parse_line_to_node!(tree_dict, l, line, attr_column_start, last_node_column, node_id, mtg_type, features, feature_names, classes)
+            if allows_implicit_scene && !added_scene
+                # Preserve leading tabs. Neither an indented /A1 nor ^/A1
+                # starts a component of the scene.
+                starts_component = startswith(lstrip(l[1], ' '), '/')
+                if isempty(tree_dict)
+                    allows_implicit_scene = starts_component
+                elseif starts_component && scale(tree_dict[1]) == 1
+                    seek(f, topology_start)
+                    line[1] = header_line
+                    empty!(tree_dict)
+                    tree_dict[1] = Node(1, mtg_type(:/, :Scene, 0, 0))
+                    node_id[1] = 2
+                    added_scene = true
+                    continue
+                end
+            end
+            parse_line_to_node!(tree_dict, l, line, attr_column_start, last_node_column,
+                node_id, mtg_type, features, feature_names, classes, added_scene)
         end
     catch e
         error(
@@ -264,7 +284,8 @@ init_empty_attr() = ColumnarAttrs()
 Parse a line of the MTG file to a node and add it to the tree dictionary.
 It may also add several nodes if the line contains several MTG elements.
 """
-function parse_line_to_node!(tree_dict, l, line, attr_column_start, last_node_column, node_id, mtg_type, features, feature_names, classes)
+function parse_line_to_node!(tree_dict, l, line, attr_column_start, last_node_column,
+    node_id, mtg_type, features, feature_names, classes, added_scene=false)
 
     splitted_MTG = split(l[1], "\t")
     node_column = findfirst(x -> !isempty(strip(x)), splitted_MTG)
@@ -304,11 +325,21 @@ function parse_line_to_node!(tree_dict, l, line, attr_column_start, last_node_co
         parent_column = last_node_column[node_column]
         if parent_column == 0
             error("Node defined at line ", line,
-                " uses the '<' notation but is the first on its column.")
+                " uses the '^' notation but is the first on its column.")
         end
+    elseif node_id[1] == 1
+        parent_column = 1
+    elseif node_column == 1
+        added_scene && startswith(node[1], '/') || error(
+            "Unexpected first-column node `$(node[1])`. Multiple roots require an implicit ",
+            "scale-zero `\$` class and scale-one components starting with `/`.",
+        )
+        # Indented rows cannot refer back to a column in the previous plant.
+        fill!(last_node_column, 0)
+        parent_column = 1
     else
         # The parent node is the last one built on column - 1.
-        node_id[1] == 1 ? parent_column = 1 : parent_column = last_node_column[node_column-1]
+        parent_column = last_node_column[node_column-1]
 
         if parent_column == 0
             error(
@@ -364,6 +395,9 @@ function parse_line_to_node!(tree_dict, l, line, attr_column_start, last_node_co
         end
 
         scale = classes.SCALE[symbol_in_classes][1]
+        if added_scene && node_column == 1 && k == 1 && scale != 1
+            error("Expected a scale-one component, found `$(node[k])` at scale $scale.")
+        end
 
         # Instantiating the current node MTG:
         childMTG = mtg_type(
