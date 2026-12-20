@@ -76,13 +76,13 @@ end
 
 @testset "OpenAlea reader fixtures" begin
     # OpenAlea's counts exclude its implicit scale-zero root here.
-    for (file, counts) in (
-        ("mtg3.mtg", (12,)),
-        ("mtg51.mtg", (1, 4, 13)),
-        ("test6_apricot2.mtg", (1, 10, 20, 65)),
-        ("test8_boutdenoylum2.mtg", (1, 63, 198)),
-        ("test10_agraf.mtg", (1, 484, 2994)),
-        ("test12_wij10.mtg", (1, 93, 93, 316)),
+    for (file, counts, measurements) in (
+        ("mtg3.mtg", (12,), 0),
+        ("mtg51.mtg", (1, 4, 13), 0),
+        ("test6_apricot2.mtg", (1, 10, 20, 65), 297),
+        ("test8_boutdenoylum2.mtg", (1, 63, 198), 3468),
+        ("test10_agraf.mtg", (1, 484, 2994), 10803),
+        ("test12_wij10.mtg", (1, 93, 93, 316), 39),
     )
         @testset "$file" begin
             root = read_mtg(joinpath(@__DIR__, "files", "openalea", file))
@@ -90,7 +90,23 @@ end
             @test length(root) == sum(counts)
             @test [count(==(s), scales) for s in eachindex(counts)] == collect(counts)
 
-            if file == "test10_agraf.mtg"
+            # Count actual values, excluding the format metadata on the root.
+            values_per_node = traverse(root) do node
+                count(k -> !(k in (:symbols, :scales, :description)), keys(node_attributes(node)))
+            end
+            @test sum(values_per_node) == measurements
+
+            if file == "test8_boutdenoylum2.mtg"
+                @test attribute(get_node(root, 2), :Dist) == 28.6
+                @test attribute(get_node(root, 2), :El1) == -52
+                @test attribute(get_node(root, 37), :Lum1) === nothing
+                @test attribute(get_node(root, 38), :Lum1) == 0.142
+            elseif file == "test12_wij10.mtg"
+                @test attribute(get_node(root, 3), :diabase) == 1980
+                @test attribute(get_node(root, 3), :longueur) == 8000
+                @test attribute(get_node(root, 131), :diasom) == 440
+                @test attribute(get_node(root, 135), :nbfruit) == 1
+            elseif file == "test10_agraf.mtg"
                 # Issue #116 starts with P1, U94 and the row ^/E1<<E35.
                 segments = [get_node(root, id) for id in 3:37]
                 @test all(==(:E), symbol.(segments))
@@ -108,6 +124,28 @@ end
             end
         end
     end
+end
+
+@testset "Optional sections distinguish blank lines from missing declarations" begin
+    function read_features(text)
+        line, cursor = [1], ["FEATURES:"]
+        table = MultiScaleTreeGraph.parse_section!(
+            IOBuffer(text), ["NAME", "TYPE"], "FEATURES", line, cursor; allow_empty=true
+        )
+        table, line[1], cursor[1]
+    end
+    table, last_line, cursor = read_features(
+        "# units\nNAME\tTYPE\n\n; comment\nheight\tREAL\n\nwidth\tINT\nMTG:\nTOPO\n"
+    )
+    @test table.NAME == ["height", "width"]
+    @test table.TYPE == ["REAL", "INT"]
+    @test last_line == 9
+    @test cursor == "MTG:"
+    @test read_features("NAME\tTYPE\n\n# empty\nMTG:\nTOPO\n") == (nothing, 5, "MTG:")
+    @test read_features("\nMTG:\n") == (nothing, 3, "MTG:")
+    @test first(read_features("NAME\tTYPE\n\n")) === nothing
+    @test first(read_features("NAME\tTYPE\n\nheight\tREAL")).NAME == ["height"]
+    @test_throws ErrorException read_features("NAME\tTYPE\n\nheight\nMTG:\n")
 end
 
 @testset "mtg with no attributes" begin

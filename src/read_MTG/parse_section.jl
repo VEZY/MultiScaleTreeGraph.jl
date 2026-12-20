@@ -34,56 +34,40 @@ close(f)
 """
 function parse_section!(f, header, section, line, l; allow_empty=false)
 
+    # Optional sections can be empty, but blank lines or comments alone
+    # do not terminate a section. Keep the next section in the caller's cursor.
     l[1] = next_line!(f, line)
-
-    if length(l[1]) == 0
-        allow_empty && return
-        error("No header was found for MTG section `", section, "`. did you put an empty line in-between ",
-            "the section name and its header?")
+    while allow_empty && isempty(l[1]) && !eof(f)
+        l[1] = next_line!(f, line)
     end
+    if allow_empty && (isempty(l[1]) || issection(l[1]))
+        return nothing
+    end
+    isempty(l[1]) && error("Missing header for MTG section `$section` at line $(line[1]).")
     l_header = split(l[1], "\t")
 
     if l_header != header
         error("The header of the MTG `", section, "` section is different than:\n", join(header, "\t"))
     end
 
-    l[1] = next_line!(f, line)
-
-    if length(l[1]) == 0
-        allow_empty && return
-        error("Data not found in MTG section `", section, "`. Did you put empty lines between the header",
-            " of the section and its header? If so, remove them before proceeding.")
-    end
-
-    # Return if the line is a new section
-    issection(l[1]) && return
-
-    section_l = strip.(split(l[1], "\t"))
-    classes = [section_l]
-
-    while (length(section_l) == length(header)) && !issection(l[1]) && !eof(f)
+    ncols = length(header)
+    cols = AbstractVector[String[] for _ in header]
+    while !eof(f)
         l[1] = next_line!(f, line)
-
-        # Read next line if the line is empty:
-        if length(l[1]) == 0
-            continue
-        end
-
-        # Break if line is a new section
+        isempty(l[1]) && continue
         issection(l[1]) && break
 
-        section_l = strip.(split(l[1], "\t"))
-        append!(classes, [section_l])
-    end
-
-    nrows = length(classes)
-    ncols = length(l_header)
-    cols = AbstractVector[Vector{String}(undef, nrows) for _ in 1:ncols]
-    @inbounds for i in 1:nrows
-        row = classes[i]
-        for j in 1:ncols
-            cols[j][i] = row[j]
+        fields = split(l[1], "\t")
+        length(fields) == ncols || error(
+            "Expected $ncols fields in MTG section `$section` at line $(line[1]), got $(length(fields))."
+        )
+        for j in eachindex(fields)
+            push!(cols[j], strip(fields[j]))
         end
+    end
+    if isempty(first(cols))
+        allow_empty && return nothing
+        error("No data in MTG section `$section`.")
     end
     ColumnTable(Symbol.(l_header), cols)
 end
