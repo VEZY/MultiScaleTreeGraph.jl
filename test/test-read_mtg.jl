@@ -343,3 +343,75 @@ end
     @test next_node_id == [1]
     @test last_node_column == [1, 0]
 end
+
+@testset "OpenAlea components with an implicit scene" begin
+    header = """
+    CODE:\tFORM-A
+    CLASSES:
+    SYMBOL\tSCALE\tDECOMPOSITION\tINDEXATION\tDEFINITION
+    \$\t0\tFREE\tFREE\tIMPLICIT
+    P\t1\tFREE\tFREE\tEXPLICIT
+    A\t2\tFREE\tFREE\tEXPLICIT
+    E\t3\tFREE\tFREE\tEXPLICIT
+    FEATURES:
+    NAME\tTYPE
+    value\tINT
+    MTG:
+    TOPO\t\t\tvalue
+    """
+    first_plant = "/P1\t\t\t10\n^/A1\n\t/E1\t\t11\n\t\t+E2\t12\n"
+    second_plant = "/P14/A1\t\t\t20\n\t/E1\t\tNA\n"
+    forest = header * first_plant * "# next plant\n\n" * second_plant
+
+    mktemp() do file, io
+        close(io)
+        for encoding in (NodeMTG, MutableNodeMTG)
+            write(file, forest)
+            scene = read_mtg(file, encoding)
+            @test node_mtg(scene) isa encoding
+            @test (symbol(scene), index(scene), scale(scene)) == (:Scene, 0, 0)
+            @test scene[:symbols] == ["Scene", "P", "A", "E"]
+            @test traverse(scene, node_id) == 1:8
+            @test new_id(scene) == 9
+            @test index.(children(scene)) == [1, 14]
+            left, right = children(scene)
+            @test parent(left) === parent(right) === scene
+            @test left[:value] == 10
+            @test left[1][1][1][:value] == 12
+            @test right[1][:value] == 20
+            @test node_mtg(left[1]) == node_mtg(right[1])
+            @test node_mtg(left[1][1]) == node_mtg(right[1][1])
+            @test left[1][1][:value] == 11
+            @test attribute(right[1][1], :value) === nothing
+        end
+
+        write(file, header * first_plant)
+        plant = read_mtg(file)
+        @test (symbol(plant), node_id(plant), length(plant)) == (:P, 1, 4)
+        @test symbol(plant[1]) == :A
+
+        write(file, header * "/Scene0\t\t\t7\n\t/P1\n\t/P14\n")
+        scene = read_mtg(file)
+        @test (symbol(scene), scene[:value]) == (:Scene, 7)
+        @test index.(children(scene)) == [1, 14]
+    end
+
+    # No column from the preceding plant may supply a missing parent.
+    for (input, message) in (
+        (header * first_plant * "/P2\n\t\t/E1", "Can't find the parent"),
+        (header * first_plant * "/P2\n\t^/E1", "first on its column"),
+        (header * first_plant * "/A2", "scale-one component"),
+        (header * first_plant * "/X2", "not declared"),
+        (replace(header, "IMPLICIT" => "EXPLICIT") * first_plant * "/P2", "implicit"),
+    )
+        err = try
+            MultiScaleTreeGraph.parse_mtg_file(IOBuffer(input), NodeMTG)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test occursin("line [$(count(==('\n'), input) + 1)]", sprint(showerror, err))
+        @test occursin(message, sprint(showerror, err))
+    end
+end

@@ -28,7 +28,9 @@ See the documentation of the MTG format from the package documentation for furth
 
 # Returns
 
-The MTG root node.
+The MTG root node. With an implicit scale-zero `\$` class and several scale-one
+components in the first column, the root is a `:Scene` node whose children follow
+file order. A single component stays the root. An explicit scene is read as written.
 
 # Examples
 
@@ -77,6 +79,7 @@ function parse_mtg_file(f, mtg_type)
     line = [0]
     l = [""]
     classes = nothing
+    allows_implicit_scene = false
     description = nothing
     features = nothing
     mtg = nothing
@@ -101,6 +104,10 @@ function parse_mtg_file(f, mtg_type)
         if issection(l[1], "CLASSES")
             classes = parse_section!(f, ["SYMBOL", "SCALE", "DECOMPOSITION", "INDEXATION", "DEFINITION"], "CLASSES", line, l)
             classes.SCALE = parse.(Int, classes.SCALE)
+            allows_implicit_scene = any(eachindex(classes.SYMBOL)) do i
+                classes.SYMBOL[i] == "\$" && classes.SCALE[i] == 0 &&
+                    classes.DEFINITION[i] == "IMPLICIT"
+            end
             replace!(classes.SYMBOL, "\$" => "Scene")
             continue
         end
@@ -124,9 +131,9 @@ function parse_mtg_file(f, mtg_type)
             continue
         end
 
-        # Parse the mtg FEATURES section:
+        # Parse the topology.
         if issection(l[1], "MTG")
-            mtg = parse_mtg!(f, classes, features, line, l, mtg_type)
+            mtg = parse_mtg!(f, classes, features, line, l, mtg_type, allows_implicit_scene)
             continue
         end
 
