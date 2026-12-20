@@ -55,8 +55,9 @@ end
 
 function _copy_branch_node!(store, rows, node::N, parent, memo) where {N<:Node}
     id = node_id(node)
-    _, bid, row = _bound_store_bid_row(node_attributes(node).ref)
-    _add_node_row!(store, id, symbol(node))
+    source, bid, row = _bound_store_bid_row(node_attributes(node).ref)
+    # symbol! edits the encoding without moving the physical attribute row.
+    _add_node_row!(store, id, source.buckets[bid].symbol)
     push!(rows[bid], row)
     attrs = ColumnarAttrs(NodeAttrRef(store, id), nothing)
     copied = N(id, parent, N[], Base.deepcopy_internal(node_mtg(node), memo), attrs, nothing)

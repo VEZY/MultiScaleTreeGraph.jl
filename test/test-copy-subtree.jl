@@ -63,3 +63,26 @@ end
     @test node_id(branch) == 17
     @test branch[:height] == 1.5
 end
+
+@testset "Subtree copies preserve attributes after symbol! edits" begin
+    for M in (NodeMTG, MutableNodeMTG)
+        root = Node(M(:/, :Scene, 1, 0))
+        leaf = Node(root, M(:/, :Leaf, 1, 1), (area=2.0,))
+        stem = Node(root, M(:+, :Stem, 2, 1), (area=7.0,))
+
+        # A new symbol has no rows in the physical attribute store.
+        symbol!(leaf, :Blade)
+        blade = copy_subtree(leaf)
+        @test symbol(blade) === :Blade
+        @test blade[:area] == 2.0
+
+        # Swapping two symbols keeps the row counts equal but must not swap data.
+        symbol!(leaf, :Stem)
+        symbol!(stem, :Leaf)
+        a, b = children(copy_subtree(root))
+        @test (symbol(a), a[:area]) == (:Stem, 2.0)
+        @test (symbol(b), b[:area]) == (:Leaf, 7.0)
+        a[:area] = 4.0
+        @test leaf[:area] == 2.0
+    end
+end
