@@ -415,3 +415,12 @@ end
         @test occursin(message, sprint(showerror, err))
     end
 end
+
+@testset "Excel workbook with default and explicit sheet selection" begin
+    workbook = "files/tree3h.xlsx"
+    first_sheet = read_mtg(workbook)
+    named_sheet = read_mtg(workbook; sheet_name="A3H")
+    @test length(first_sheet) == length(named_sheet) == 693
+    @test node_mtg(first_sheet) == node_mtg(named_sheet)
+    @test first_sheet[:symbols] == named_sheet[:symbols]
+end
